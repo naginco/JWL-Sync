@@ -1,0 +1,1518 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JW Library バックアップ自動マージツール</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & Noto Sans JP -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <!-- JSZip & sql.js (WebAssembly SQLite) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Inter"', '"Noto Sans JP"', 'sans-serif'],
+          },
+          colors: {
+            brand: {
+              50: '#f3f1fa',
+              100: '#e6e1f5',
+              200: '#cfc5eb',
+              300: '#afa0dd',
+              400: '#8b74cc',
+              500: '#6e52ba',
+              600: '#5a3ea6',
+              700: '#4b338a',
+              800: '#3f2c72',
+              900: '#35265e',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body {
+      font-family: 'Inter', 'Noto Sans JP', sans-serif;
+    }
+    .drop-active {
+      border-color: #5a3ea6 !important;
+      background-color: #f3f1fa !important;
+      transform: scale(1.005);
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-stone-50 text-slate-800 antialiased selection:bg-brand-100 selection:text-brand-900">
+
+  <!-- 上部プライバシー安心バー -->
+  <div class="bg-emerald-900 text-emerald-50 text-xs sm:text-sm py-2.5 px-4 shadow-sm">
+    <div class="max-w-4xl mx-auto flex items-center justify-center gap-2 text-center font-medium">
+      <svg class="w-4 h-4 text-emerald-300 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+      </svg>
+      <span>🔒 完全ブラウザ内処理：あなたのメモやバックアップは外部サーバーに一切送信されません</span>
+    </div>
+  </div>
+
+  <!-- メインコンテナ -->
+  <main class="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-6">
+
+    <!-- ヘッダー -->
+    <header class="text-center space-y-2">
+      <div class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-brand-100 text-brand-800 text-xs font-semibold">
+        <span>PC・スマホ・タブレット対応</span>
+        <span id="engineStatusBadge" class="inline-flex items-center gap-1 text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full">
+          <span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>DBエンジン準備中...
+        </span>
+      </div>
+      <h1 class="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+        JW Library バックアップ自動マージ
+      </h1>
+      <p class="text-sm sm:text-base text-slate-600 max-w-2xl mx-auto leading-relaxed">
+        それぞれの端末で作った <code class="px-1.5 py-0.5 bg-slate-200/70 rounded text-slate-800 text-xs sm:text-sm font-mono">.jwlibrary</code> ファイルを入れるだけで、マーカー線やメモを安全に1つへ統合します。
+      </p>
+    </header>
+
+    <!-- メッセージ通知ボックス（alert代替） -->
+    <div id="alertBox" class="hidden rounded-2xl p-4 border shadow-sm transition-all">
+      <div class="flex items-start gap-3">
+        <div id="alertIcon" class="shrink-0 mt-0.5"></div>
+        <div class="flex-1 text-sm leading-relaxed" id="alertMessage"></div>
+        <button type="button" onclick="hideMessage()" class="p-1 rounded-lg hover:bg-black/5 text-slate-500" aria-label="閉じる">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- ステップ1：マージモード＆オプション設定 -->
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-5 sm:p-6 space-y-5">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h2 class="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
+            <span class="w-6 h-6 rounded-full bg-brand-600 text-white text-xs font-bold inline-flex items-center justify-center">1</span>
+            マージする内容を選ぶ
+          </h2>
+          <p class="text-xs sm:text-sm text-slate-500 mt-0.5">普段の同期は「すべて統合」、学習用ブランチからメモだけ取り込むときは「メモだけマージ」が便利です。</p>
+        </div>
+
+        <!-- プリセット切替ボタン -->
+        <div class="inline-flex rounded-xl bg-slate-100 p-1 self-start sm:self-auto">
+          <button type="button" id="presetAllBtn" onclick="applyPreset('all')"
+            class="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all bg-white text-brand-700 shadow-sm">
+            すべて統合（標準）
+          </button>
+          <button type="button" id="presetNotesBtn" onclick="applyPreset('notesOnly')"
+            class="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all text-slate-600 hover:text-slate-900">
+            メモだけマージ
+          </button>
+        </div>
+      </div>
+
+      <!-- 個別カテゴリチェックボックス -->
+      <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-1">
+        <label class="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50/60 hover:bg-brand-50/50 cursor-pointer transition-colors">
+          <input type="checkbox" id="cat_notes" checked onchange="onCategoryChange()" class="w-4 h-4 rounded text-brand-600 focus:ring-brand-500" />
+          <span class="text-xs sm:text-sm font-medium text-slate-800">📝 メモ</span>
+        </label>
+        <label class="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50/60 hover:bg-brand-50/50 cursor-pointer transition-colors">
+          <input type="checkbox" id="cat_marks" checked onchange="onCategoryChange()" class="w-4 h-4 rounded text-brand-600 focus:ring-brand-500" />
+          <span class="text-xs sm:text-sm font-medium text-slate-800">🖍️ マーカー線</span>
+        </label>
+        <label class="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50/60 hover:bg-brand-50/50 cursor-pointer transition-colors">
+          <input type="checkbox" id="cat_tags" checked onchange="onCategoryChange()" class="w-4 h-4 rounded text-brand-600 focus:ring-brand-500" />
+          <span class="text-xs sm:text-sm font-medium text-slate-800">🏷️ タグ・お気に入り</span>
+        </label>
+        <label class="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50/60 hover:bg-brand-50/50 cursor-pointer transition-colors">
+          <input type="checkbox" id="cat_inputs" checked onchange="onCategoryChange()" class="w-4 h-4 rounded text-brand-600 focus:ring-brand-500" />
+          <span class="text-xs sm:text-sm font-medium text-slate-800">⌨️ 記入欄</span>
+        </label>
+        <label class="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 bg-slate-50/60 hover:bg-brand-50/50 cursor-pointer transition-colors col-span-2 sm:col-span-1">
+          <input type="checkbox" id="cat_bookmarks" checked onchange="onCategoryChange()" class="w-4 h-4 rounded text-brand-600 focus:ring-brand-500" />
+          <span class="text-xs sm:text-sm font-medium text-slate-800">🔖 しおり</span>
+        </label>
+      </div>
+
+      <!-- 自動マージスイッチ & 出力ファイル名 -->
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-3 border-t border-slate-100">
+        <label class="inline-flex items-center gap-3 cursor-pointer select-none">
+          <div class="relative">
+            <input type="checkbox" id="autoMergeToggle" checked class="sr-only peer" onchange="onAutoMergeToggle()" />
+            <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:bg-brand-600 transition-colors"></div>
+            <div class="absolute left-1 top-1 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-5 shadow-sm"></div>
+          </div>
+          <span class="text-xs sm:text-sm font-medium text-slate-700">
+            2つ以上ファイルが揃ったら自動でマージする
+          </span>
+        </label>
+
+        <div class="flex items-center gap-2">
+          <label for="outputFileName" class="text-xs text-slate-500 whitespace-nowrap">保存名:</label>
+          <input type="text" id="outputFileName" value="Merged_Latest.jwlibrary"
+            class="w-full sm:w-56 text-xs sm:text-sm px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500 font-mono" />
+        </div>
+      </div>
+    </section>
+
+    <!-- ステップ2：ファイル追加ドロップゾーン -->
+    <section class="bg-white rounded-2xl shadow-sm border border-slate-200/80 p-5 sm:p-6 space-y-5">
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
+            <span class="w-6 h-6 rounded-full bg-brand-600 text-white text-xs font-bold inline-flex items-center justify-center">2</span>
+            バックアップファイルを追加する
+          </h2>
+          <p class="text-xs sm:text-sm text-slate-500 mt-0.5">
+            1番上のファイルが「ベース」になり、2番目以降のファイルが順番に合体されます（メモは常に更新日時が新しい方が優先されます）。
+          </p>
+        </div>
+        <button type="button" id="clearAllBtn" onclick="clearAllFiles()" class="hidden text-xs font-medium text-rose-600 hover:text-rose-700 px-3 py-1.5 rounded-xl hover:bg-rose-50 transition-colors">
+          すべてクリア
+        </button>
+      </div>
+
+      <!-- ドロップゾーン -->
+      <div id="dropZone"
+        onclick="document.getElementById('fileInput').click()"
+        class="border-2 border-dashed border-slate-300 hover:border-brand-500 bg-slate-50/70 hover:bg-brand-50/40 rounded-2xl p-7 sm:p-10 text-center cursor-pointer transition-all duration-150">
+        <input type="file" id="fileInput" accept=".jwlibrary,.zip,application/octet-stream" multiple class="hidden" onchange="handleFileSelect(event)" />
+        <div class="w-14 h-14 mx-auto mb-3 rounded-2xl bg-brand-100 text-brand-700 flex items-center justify-center shadow-sm">
+          <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+          </svg>
+        </div>
+        <p class="text-sm sm:text-base font-bold text-slate-800">
+          ここをタップ（クリック）して <span class="text-brand-700">.jwlibrary</span> を選択
+        </p>
+        <p class="text-xs sm:text-sm text-slate-500 mt-1">
+          または、パソコン・iPadのファイルをここへドラッグ＆ドロップ（2つ以上まとめて選択できます）
+        </p>
+      </div>
+
+      <!-- 読み込み済みファイル一覧カード -->
+      <div id="fileListContainer" class="hidden space-y-3">
+        <div class="flex items-center justify-between text-xs text-slate-500 px-1">
+          <span id="fileCountLabel">読み込み済み: 0 ファイル</span>
+          <span>↑↓ ボタンで優先順（後勝ち順）を入れ替えできます</span>
+        </div>
+        <div id="fileCards" class="space-y-2.5"></div>
+
+        <!-- 手動マージボタン（自動マージOFF時や再実行用） -->
+        <div class="pt-2 flex justify-end">
+          <button type="button" id="manualMergeBtn" onclick="runMerge()"
+            class="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-slate-800 hover:bg-slate-900 disabled:bg-slate-300 text-white text-sm font-semibold shadow-sm transition-all">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+            </svg>
+            <span>今すぐマージを実行する</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 処理中プログレス表示 -->
+    <section id="progressSection" class="hidden bg-white rounded-2xl shadow-sm border border-brand-200 p-6 text-center space-y-3">
+      <div class="w-10 h-10 mx-auto border-4 border-brand-200 border-t-brand-600 rounded-full animate-spin"></div>
+      <p id="progressText" class="text-sm sm:text-base font-semibold text-slate-800">データベースを統合しています...</p>
+      <p class="text-xs text-slate-500">数万件のマーカーがある場合でも数秒で完了します。画面を閉じずにお待ちください。</p>
+    </section>
+
+    <!-- ステップ3：マージ完了＆ダウンロードカード -->
+    <section id="resultSection" class="hidden bg-gradient-to-br from-brand-50 via-white to-emerald-50/60 rounded-2xl shadow-md border-2 border-brand-200 p-5 sm:p-7 space-y-6">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <div class="w-11 h-11 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shadow-sm shrink-0">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+            </svg>
+          </div>
+          <div>
+            <h2 class="text-lg sm:text-xl font-bold text-slate-900">マージが完了しました！</h2>
+            <p id="resultSubtitle" class="text-xs sm:text-sm text-slate-600"></p>
+          </div>
+        </div>
+        <span id="resultModeBadge" class="self-start sm:self-auto px-3 py-1 rounded-full text-xs font-semibold bg-brand-100 text-brand-800"></span>
+      </div>
+
+      <!-- 統合結果サマリー数値 -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div class="bg-white/90 rounded-2xl p-4 border border-slate-200/80 shadow-sm">
+          <p class="text-xs text-slate-500 font-medium">完成後のメモ総数</p>
+          <p id="resTotalNotes" class="text-xl sm:text-2xl font-bold text-slate-900 mt-1">0</p>
+          <p id="resDiffNotes" class="text-xs text-emerald-700 font-medium mt-1"></p>
+        </div>
+        <div class="bg-white/90 rounded-2xl p-4 border border-slate-200/80 shadow-sm">
+          <p class="text-xs text-slate-500 font-medium">完成後のマーカー線</p>
+          <p id="resTotalMarks" class="text-xl sm:text-2xl font-bold text-slate-900 mt-1">0</p>
+          <p id="resDiffMarks" class="text-xs text-emerald-700 font-medium mt-1"></p>
+        </div>
+        <div class="bg-white/90 rounded-2xl p-4 border border-slate-200/80 shadow-sm">
+          <p class="text-xs text-slate-500 font-medium">タグ・お気に入り</p>
+          <p id="resTotalTags" class="text-xl sm:text-2xl font-bold text-slate-900 mt-1">0</p>
+          <p id="resDiffTags" class="text-xs text-emerald-700 font-medium mt-1"></p>
+        </div>
+        <div class="bg-white/90 rounded-2xl p-4 border border-slate-200/80 shadow-sm">
+          <p class="text-xs text-slate-500 font-medium">記入欄 / しおり更新</p>
+          <p id="resOtherUpserts" class="text-xl sm:text-2xl font-bold text-slate-900 mt-1">0</p>
+          <p id="resSchemaInfo" class="text-xs text-slate-500 mt-1"></p>
+        </div>
+      </div>
+
+      <!-- 大きく押しやすいダウンロードボタン -->
+      <div class="space-y-2.5">
+        <button type="button" id="downloadBtn" onclick="downloadMergedFile()"
+          class="w-full py-4 px-6 rounded-2xl bg-brand-600 hover:bg-brand-700 active:scale-[0.99] text-white font-bold text-base sm:text-lg shadow-lg shadow-brand-600/25 flex items-center justify-center gap-3 transition-all">
+          <svg class="w-6 h-6 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+          </svg>
+          <span id="downloadBtnLabel">統合ファイル（Merged_Latest.jwlibrary）をダウンロード</span>
+        </button>
+        <p class="text-center text-xs text-slate-500 font-mono break-all" id="resHashLabel"></p>
+      </div>
+    </section>
+
+    <!-- 初心者向け使い方ガイド -->
+    <section class="bg-white/80 rounded-2xl border border-slate-200/70 p-5 sm:p-6 space-y-3 text-xs sm:text-sm text-slate-600">
+      <h3 class="font-bold text-slate-800 text-sm sm:text-base">💡 かんたん3ステップの使い方</h3>
+      <ol class="list-decimal list-inside space-y-1.5 leading-relaxed">
+        <li>各端末のJW Libraryの「個人研究」画面から<strong>「バックアップを作成」</strong>を押し、ファイルを保存します。</li>
+        <li>上の枠に2つ以上の <code class="px-1 py-0.5 bg-slate-100 rounded font-mono text-xs">.jwlibrary</code> ファイルを入れると、自動的に合体ファイルが作られます。</li>
+        <li>ダウンロードしたファイルをダブルクリック（iPad / iPhoneは共有メニューから<strong>「JW Libraryで開く」</strong>または「バックアップを復元」）すると全端末のデータが揃います。</li>
+      </ol>
+    </section>
+
+  </main>
+
+  <script>
+    // =========================================================================
+    // グローバル状態管理
+    // =========================================================================
+    let SQL = null;
+    let uploadedItems = []; // { id, file, fileName, deviceName, creationDate, schemaVersion, counts, rawBytes }
+    let mergedBlob = null;
+    let mergedFileName = 'Merged_Latest.jwlibrary';
+    let isMerging = false;
+    let itemSeq = 1;
+
+    // =========================================================================
+    // SQL.js (WebAssembly) 初期化
+    // =========================================================================
+    window.addEventListener('DOMContentLoaded', async () => {
+      setupDragAndDrop();
+      try {
+        SQL = await initSqlJs({
+          locateFile: file => `https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/${file}`
+        });
+        const badge = document.getElementById('engineStatusBadge');
+        badge.className = 'inline-flex items-center gap-1 text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-full';
+        badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-500"></span>オフライン準備完了';
+      } catch (err) {
+        console.error(err);
+        showMessage('error', 'データベースエンジン（sql.js）の読み込みに失敗しました。インターネット接続を確認してページを再読み込みしてください。');
+      }
+    });
+
+    // =========================================================================
+    // ユーティリティ（通知・WALパッチ・ISO日時正規化・SHA-256）
+    // =========================================================================
+    function showMessage(type, htmlText) {
+      const box = document.getElementById('alertBox');
+      const icon = document.getElementById('alertIcon');
+      const msg = document.getElementById('alertMessage');
+
+      if (type === 'error') {
+        box.className = 'rounded-2xl p-4 border bg-rose-50 border-rose-200 text-rose-900 shadow-sm';
+        icon.innerHTML = '<svg class="w-5 h-5 text-rose-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>';
+      } else if (type === 'warning') {
+        box.className = 'rounded-2xl p-4 border bg-amber-50 border-amber-200 text-amber-900 shadow-sm';
+        icon.innerHTML = '<svg class="w-5 h-5 text-amber-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>';
+      } else {
+        box.className = 'rounded-2xl p-4 border bg-emerald-50 border-emerald-200 text-emerald-900 shadow-sm';
+        icon.innerHTML = '<svg class="w-5 h-5 text-emerald-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>';
+      }
+      msg.innerHTML = htmlText;
+      box.classList.remove('hidden');
+    }
+
+    function hideMessage() {
+      document.getElementById('alertBox').classList.add('hidden');
+    }
+
+    /**
+     * 【重要：WALモード対策】
+     * JW Library の userData.db は WAL モード（ヘッダ offset 18, 19 が 0x02）になっているため、
+     * sql.js (WASM) で開く前に Legacy Rollback Journal モード (0x01) にパッチする。
+     */
+    function patchSqliteWalHeader(u8) {
+      const copy = new Uint8Array(u8.length);
+      copy.set(u8);
+      if (copy.length > 20) {
+        if (copy[18] === 2) copy[18] = 1;
+        if (copy[19] === 2) copy[19] = 1;
+      }
+      return copy;
+    }
+
+    /**
+     * Z, +09:00, コロン無しの +0900, 7桁小数秒(.NET形式)などが混在するISO日時をUTCミリ秒へ変換
+     */
+    const ISO_REGEX = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:?\d{2})?$/;
+    function parseIsoToUtcMs(tsStr) {
+      if (!tsStr || typeof tsStr !== 'string') return Number.MIN_SAFE_INTEGER;
+      const m = ISO_REGEX.exec(tsStr.trim());
+      if (!m) {
+        const fallback = Date.parse(tsStr);
+        return Number.isNaN(fallback) ? Number.MIN_SAFE_INTEGER : fallback;
+      }
+      const year = parseInt(m[1], 10);
+      const month = parseInt(m[2], 10) - 1;
+      const day = parseInt(m[3], 10);
+      const hour = parseInt(m[4], 10);
+      const min = parseInt(m[5], 10);
+      const sec = parseInt(m[6], 10);
+      const ms = m[7] ? parseInt(m[7].slice(0, 3).padEnd(3, '0'), 10) : 0;
+      const tz = m[8];
+
+      let offsetMinutes = 0;
+      if (tz && tz !== 'Z') {
+        const sign = tz[0] === '+' ? 1 : -1;
+        const clean = tz.slice(1).replace(':', '');
+        const tzH = parseInt(clean.slice(0, 2), 10) || 0;
+        const tzM = parseInt(clean.slice(2, 4), 10) || 0;
+        offsetMinutes = sign * (tzH * 60 + tzM);
+      }
+      return Date.UTC(year, month, day, hour, min, sec, ms) - offsetMinutes * 60 * 1000;
+    }
+
+    function formatUtcIsoNow() {
+      return new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+    }
+
+    function formatLocalIsoWithOffset() {
+      const d = new Date();
+      const pad = n => String(Math.floor(Math.abs(n))).padStart(2, '0');
+      const tzOffset = -d.getTimezoneOffset();
+      const sign = tzOffset >= 0 ? '+' : '-';
+      const offH = pad(tzOffset / 60);
+      const offM = pad(tzOffset % 60);
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${sign}${offH}:${offM}`;
+    }
+
+    async function computeSha256Hex(uint8Array) {
+      const buf = uint8Array.buffer.slice(uint8Array.byteOffset, uint8Array.byteOffset + uint8Array.byteLength);
+      const hashBuffer = await crypto.subtle.digest('SHA-256', buf);
+      const hashArray = Array.from(new Uint8Array(hashBuffer));
+      return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    // =========================================================================
+    // プリセット・カテゴリ切り替え
+    // =========================================================================
+    function applyPreset(mode) {
+      const isAll = mode === 'all';
+      document.getElementById('cat_notes').checked = true;
+      document.getElementById('cat_marks').checked = isAll;
+      document.getElementById('cat_tags').checked = isAll;
+      document.getElementById('cat_inputs').checked = isAll;
+      document.getElementById('cat_bookmarks').checked = isAll;
+      updatePresetButtonStyles();
+      triggerAutoMergeIfReady();
+    }
+
+    function onCategoryChange() {
+      updatePresetButtonStyles();
+      triggerAutoMergeIfReady();
+    }
+
+    function getSelectedCategories() {
+      const cats = new Set();
+      if (document.getElementById('cat_notes').checked) cats.add('notes');
+      if (document.getElementById('cat_marks').checked) cats.add('marks');
+      if (document.getElementById('cat_tags').checked) cats.add('tags');
+      if (document.getElementById('cat_inputs').checked) cats.add('inputs');
+      if (document.getElementById('cat_bookmarks').checked) cats.add('bookmarks');
+      return cats;
+    }
+
+    function updatePresetButtonStyles() {
+      const cats = getSelectedCategories();
+      const allBtn = document.getElementById('presetAllBtn');
+      const notesBtn = document.getElementById('presetNotesBtn');
+      const activeCls = 'px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all bg-white text-brand-700 shadow-sm';
+      const inactiveCls = 'px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all text-slate-600 hover:text-slate-900';
+
+      if (cats.size === 5) {
+        allBtn.className = activeCls;
+        notesBtn.className = inactiveCls;
+      } else if (cats.size === 1 && cats.has('notes')) {
+        allBtn.className = inactiveCls;
+        notesBtn.className = activeCls;
+      } else {
+        allBtn.className = inactiveCls;
+        notesBtn.className = inactiveCls;
+      }
+    }
+
+    function onAutoMergeToggle() {
+      triggerAutoMergeIfReady();
+    }
+
+    // =========================================================================
+    // ファイルのドラッグ＆ドロップ・読み込み解析
+    // =========================================================================
+    function setupDragAndDrop() {
+      const dz = document.getElementById('dropZone');
+      ['dragenter', 'dragover'].forEach(evt => {
+        dz.addEventListener(evt, e => {
+          e.preventDefault();
+          e.stopPropagation();
+          dz.classList.add('drop-active');
+        });
+      });
+      ['dragleave', 'drop'].forEach(evt => {
+        dz.addEventListener(evt, e => {
+          e.preventDefault();
+          e.stopPropagation();
+          dz.classList.remove('drop-active');
+        });
+      });
+      dz.addEventListener('drop', async e => {
+        const files = Array.from(e.dataTransfer?.files || []);
+        if (files.length > 0) {
+          await ingestFiles(files);
+        }
+      });
+    }
+
+    async function handleFileSelect(event) {
+      const files = Array.from(event.target.files || []);
+      event.target.value = '';
+      if (files.length > 0) {
+        await ingestFiles(files);
+      }
+    }
+
+    function scalarInt(db, sql) {
+      const res = db.exec(sql);
+      if (!res || res.length === 0 || res[0].values.length === 0) return 0;
+      return Number(res[0].values[0][0]) || 0;
+    }
+
+    async function inspectJwLibraryFile(file) {
+      const ab = await file.arrayBuffer();
+      const rawBytes = new Uint8Array(ab);
+      let zip;
+      try {
+        zip = await JSZip.loadAsync(rawBytes);
+      } catch {
+        throw new Error(`「${file.name}」は有効な .jwlibrary（ZIP形式）ファイルではありません。`);
+      }
+
+      const manifestEntry = zip.file('manifest.json');
+      const dbEntry = zip.file('userData.db');
+      if (!manifestEntry || !dbEntry) {
+        throw new Error(`「${file.name}」の中に manifest.json または userData.db が見つかりません。`);
+      }
+
+      const manifestText = await manifestEntry.async('string');
+      const manifest = JSON.parse(manifestText);
+      const dbRaw = await dbEntry.async('uint8array');
+      const patchedDbBytes = patchSqliteWalHeader(dbRaw);
+
+      const db = new SQL.Database(patchedDbBytes);
+      try {
+        const integrity = db.exec('PRAGMA integrity_check');
+        const status = integrity?.[0]?.values?.[0]?.[0];
+        if (status !== 'ok') {
+          throw new Error(`「${file.name}」のデータベースに破損が検出されました (${status})。`);
+        }
+
+        const schemaVersion = scalarInt(db, 'PRAGMA user_version');
+        const notesCount = scalarInt(db, 'SELECT COUNT(*) FROM Note');
+        const marksCount = scalarInt(db, 'SELECT COUNT(*) FROM UserMark');
+        const tagsCount = scalarInt(db, 'SELECT COUNT(*) FROM Tag');
+        const inputsCount = scalarInt(db, 'SELECT COUNT(*) FROM InputField');
+        const bookmarksCount = scalarInt(db, 'SELECT COUNT(*) FROM Bookmark');
+
+        const deviceName = manifest?.userDataBackup?.deviceName || '不明な端末';
+        const creationDate = manifest?.userDataBackup?.lastModifiedDate || manifest?.creationDate || '';
+
+        return {
+          id: itemSeq++,
+          fileName: file.name,
+          fileSize: file.size,
+          deviceName,
+          creationDate,
+          schemaVersion,
+          counts: {
+            notes: notesCount,
+            marks: marksCount,
+            tags: tagsCount,
+            inputs: inputsCount,
+            bookmarks: bookmarksCount
+          },
+          rawBytes
+        };
+      } finally {
+        db.close();
+      }
+    }
+
+    async function ingestFiles(files) {
+      if (!SQL) {
+        showMessage('warning', 'データベースエンジンの準備中です。1〜2秒待ってからもう一度お試しください。');
+        return;
+      }
+      hideMessage();
+
+      const errors = [];
+      for (const f of files) {
+        try {
+          const info = await inspectJwLibraryFile(f);
+          uploadedItems.push(info);
+        } catch (err) {
+          console.error(err);
+          errors.push(escapeHtml(err.message || String(err)));
+        }
+      }
+
+      renderFileCards();
+
+      if (errors.length > 0) {
+        showMessage('error', errors.join('<br>'));
+      }
+
+      triggerAutoMergeIfReady();
+    }
+
+    function renderFileCards() {
+      const container = document.getElementById('fileListContainer');
+      const cardsEl = document.getElementById('fileCards');
+      const clearBtn = document.getElementById('clearAllBtn');
+      const countLabel = document.getElementById('fileCountLabel');
+      const manualBtn = document.getElementById('manualMergeBtn');
+
+      if (uploadedItems.length === 0) {
+        container.classList.add('hidden');
+        clearBtn.classList.add('hidden');
+        document.getElementById('resultSection').classList.add('hidden');
+        mergedBlob = null;
+        return;
+      }
+
+      container.classList.remove('hidden');
+      clearBtn.classList.remove('hidden');
+      countLabel.textContent = `読み込み済み: ${uploadedItems.length} ファイル`;
+      manualBtn.disabled = uploadedItems.length < 2 || isMerging;
+
+      cardsEl.innerHTML = uploadedItems.map((item, idx) => {
+        const roleBadge = idx === 0
+          ? '<span class="px-2 py-0.5 rounded-md bg-brand-100 text-brand-800 text-[11px] font-bold">ベース (基準)</span>'
+          : `<span class="px-2 py-0.5 rounded-md bg-slate-200 text-slate-700 text-[11px] font-semibold">+ 合体 #${idx}</span>`;
+
+        const dateDisp = item.creationDate ? escapeHtml(item.creationDate.replace('T', ' ').slice(0, 19)) : '日時情報なし';
+
+        return `
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 sm:p-4 rounded-2xl border border-slate-200 bg-slate-50/70 hover:bg-white transition-colors">
+            <div class="space-y-1 min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                ${roleBadge}
+                <span class="text-xs font-semibold text-slate-700 bg-white border border-slate-200 px-2 py-0.5 rounded-md">
+                  📱 端末名: ${escapeHtml(item.deviceName)}
+                </span>
+                <span class="text-xs text-slate-400">Schema v${item.schemaVersion}</span>
+              </div>
+              <p class="text-sm font-bold text-slate-900 truncate" title="${escapeHtml(item.fileName)}">
+                ${escapeHtml(item.fileName)}
+              </p>
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
+                <span>📝 メモ: <strong>${item.counts.notes.toLocaleString()}</strong></span>
+                <span>🖍️ 線: <strong>${item.counts.marks.toLocaleString()}</strong></span>
+                <span>🏷️ タグ: <strong>${item.counts.tags.toLocaleString()}</strong></span>
+                <span class="text-slate-400">🕒 ${dateDisp}</span>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-1.5 self-end sm:self-center shrink-0">
+              <button type="button" onclick="moveItem(${idx}, -1)" ${idx === 0 ? 'disabled' : ''}
+                class="p-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-30 text-slate-600" title="上へ移動">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7"/></svg>
+              </button>
+              <button type="button" onclick="moveItem(${idx}, 1)" ${idx === uploadedItems.length - 1 ? 'disabled' : ''}
+                class="p-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-30 text-slate-600" title="下へ移動">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+              </button>
+              <button type="button" onclick="removeItem(${idx})"
+                class="p-2 rounded-xl border border-rose-200 bg-white hover:bg-rose-50 text-rose-600" title="一覧から外す">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function moveItem(index, delta) {
+      const target = index + delta;
+      if (target < 0 || target >= uploadedItems.length) return;
+      const tmp = uploadedItems[index];
+      uploadedItems[index] = uploadedItems[target];
+      uploadedItems[target] = tmp;
+      renderFileCards();
+      triggerAutoMergeIfReady();
+    }
+
+    function removeItem(index) {
+      uploadedItems.splice(index, 1);
+      renderFileCards();
+      if (uploadedItems.length >= 2) {
+        triggerAutoMergeIfReady();
+      } else {
+        document.getElementById('resultSection').classList.add('hidden');
+      }
+    }
+
+    function clearAllFiles() {
+      uploadedItems = [];
+      mergedBlob = null;
+      hideMessage();
+      renderFileCards();
+    }
+
+    function triggerAutoMergeIfReady() {
+      const autoOn = document.getElementById('autoMergeToggle').checked;
+      if (autoOn && uploadedItems.length >= 2 && !isMerging) {
+        runMerge();
+      }
+    }
+
+    // =========================================================================
+    // SQLite データベース統合コアロジック
+    // =========================================================================
+    function buildLocationKeys(row) {
+      const v = k => (row[k] === null || row[k] === undefined ? '\x00NULL\x00' : String(row[k]));
+      const spec = row.Specialty || '';
+      const ed = row.Edition || '';
+
+      const fullKey = [
+        v('BookNumber'), v('ChapterNumber'), v('DocumentId'), v('Track'),
+        v('IssueTagNumber'), v('KeySymbol'), v('MepsLanguage'), v('Type'),
+        spec, ed
+      ].join('\x1f');
+
+      let bibleKey = null;
+      if (
+        row.BookNumber !== null && row.BookNumber !== undefined &&
+        row.ChapterNumber !== null && row.ChapterNumber !== undefined &&
+        row.KeySymbol !== null && row.KeySymbol !== undefined &&
+        row.MepsLanguage !== null && row.MepsLanguage !== undefined &&
+        row.Type !== null && row.Type !== undefined
+      ) {
+        bibleKey = [
+          String(row.BookNumber), String(row.ChapterNumber),
+          String(row.KeySymbol), String(row.MepsLanguage), String(row.Type)
+        ].join('\x1f');
+      }
+
+      let mediaKey = null;
+      if (
+        row.KeySymbol !== null && row.KeySymbol !== undefined &&
+        row.IssueTagNumber !== null && row.IssueTagNumber !== undefined &&
+        row.MepsLanguage !== null && row.MepsLanguage !== undefined &&
+        row.DocumentId !== null && row.DocumentId !== undefined &&
+        row.Track !== null && row.Track !== undefined &&
+        row.Type !== null && row.Type !== undefined
+      ) {
+        mediaKey = [
+          String(row.KeySymbol), String(row.IssueTagNumber), String(row.MepsLanguage),
+          String(row.DocumentId), String(row.Track), String(row.Type),
+          spec, ed
+        ].join('\x1f');
+      }
+
+      return { fullKey, bibleKey, mediaKey };
+    }
+
+    function queryAllObjects(db, sql) {
+      const stmt = db.prepare(sql);
+      const rows = [];
+      try {
+        while (stmt.step()) {
+          rows.push(stmt.getAsObject());
+        }
+      } finally {
+        stmt.free();
+      }
+      return rows;
+    }
+
+    function fetchBlockRangesByUserMark(db) {
+      const grouped = new Map();
+      const stmt = db.prepare('SELECT UserMarkId, BlockType, Identifier, StartToken, EndToken FROM BlockRange');
+      try {
+        while (stmt.step()) {
+          const r = stmt.getAsObject();
+          let arr = grouped.get(r.UserMarkId);
+          if (!arr) {
+            arr = [];
+            grouped.set(r.UserMarkId, arr);
+          }
+          arr.push({
+            BlockType: r.BlockType,
+            Identifier: r.Identifier,
+            StartToken: r.StartToken ?? null,
+            EndToken: r.EndToken ?? null
+          });
+        }
+      } finally {
+        stmt.free();
+      }
+
+      const sigMap = new Map();
+      for (const [umId, arr] of grouped.entries()) {
+        arr.sort((a, b) =>
+          (a.BlockType - b.BlockType) ||
+          (a.Identifier - b.Identifier) ||
+          ((a.StartToken ?? -1) - (b.StartToken ?? -1)) ||
+          ((a.EndToken ?? -1) - (b.EndToken ?? -1))
+        );
+        // 重複行を除去しつつ一意のシグネチャ文字列を生成
+        const dedup = [];
+        const seen = new Set();
+        for (const item of arr) {
+          const k = `${item.BlockType}:${item.Identifier}:${item.StartToken ?? 'N'}:${item.EndToken ?? 'N'}`;
+          if (!seen.has(k)) {
+            seen.add(k);
+            dedup.push(item);
+          }
+        }
+        sigMap.set(umId, {
+          sig: dedup.map(i => `${i.BlockType}:${i.Identifier}:${i.StartToken ?? 'N'}:${i.EndToken ?? 'N'}`).join('|'),
+          items: dedup
+        });
+      }
+      return sigMap;
+    }
+
+    /**
+     * srcDb の内容を dstDb に高速トランザクション統合する
+     */
+    function mergeSingleDatabase(dstDb, srcDb, activeCats) {
+      const stats = {
+        locationsAdded: 0,
+        marksAdded: 0,
+        marksUpdated: 0,
+        notesAdded: 0,
+        notesUpdated: 0,
+        tagsAdded: 0,
+        tagMapsAdded: 0,
+        inputsUpserted: 0,
+        bookmarksUpserted: 0
+      };
+
+      const dstVer = scalarInt(dstDb, 'PRAGMA user_version');
+      const srcVer = scalarInt(srcDb, 'PRAGMA user_version');
+      if (dstVer !== srcVer) {
+        throw new Error(
+          `スキーマバージョンが異なります（ベース側: v${dstVer} / 追加側: v${srcVer}）。すべての端末のJW Libraryアプリを最新バージョンに更新してからバックアップを取り直してください。`
+        );
+      }
+
+      dstDb.run('PRAGMA foreign_keys = ON');
+      dstDb.run('BEGIN TRANSACTION');
+
+      try {
+        // -------------------------------------------------------------------
+        // 1. Location の名寄せと追加
+        // -------------------------------------------------------------------
+        const locByFull = new Map();
+        const locByBible = new Map();
+        const locByMedia = new Map();
+
+        for (const r of queryAllObjects(dstDb, 'SELECT * FROM Location')) {
+          const { fullKey, bibleKey, mediaKey } = buildLocationKeys(r);
+          locByFull.set(fullKey, r.LocationId);
+          if (bibleKey) locByBible.set(bibleKey, r.LocationId);
+          if (mediaKey) locByMedia.set(mediaKey, r.LocationId);
+        }
+
+        const locMap = new Map();
+        const insLocStmt = dstDb.prepare(`
+          INSERT INTO Location (
+            BookNumber, ChapterNumber, DocumentId, Track, IssueTagNumber,
+            KeySymbol, MepsLanguage, Type, Title, Specialty, Edition
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+
+        try {
+          for (const r of queryAllObjects(srcDb, 'SELECT * FROM Location')) {
+            const { fullKey, bibleKey, mediaKey } = buildLocationKeys(r);
+            let dstLocId =
+              locByFull.get(fullKey) ??
+              (bibleKey ? locByBible.get(bibleKey) : undefined) ??
+              (mediaKey ? locByMedia.get(mediaKey) : undefined);
+
+            if (dstLocId === undefined) {
+              insLocStmt.run([
+                r.BookNumber ?? null,
+                r.ChapterNumber ?? null,
+                r.DocumentId ?? null,
+                r.Track ?? null,
+                r.IssueTagNumber ?? null,
+                r.KeySymbol ?? null,
+                r.MepsLanguage ?? null,
+                r.Type ?? 0,
+                r.Title ?? null,
+                r.Specialty ?? null,
+                r.Edition ?? null
+              ]);
+              dstLocId = scalarInt(dstDb, 'SELECT last_insert_rowid()');
+              locByFull.set(fullKey, dstLocId);
+              if (bibleKey) locByBible.set(bibleKey, dstLocId);
+              if (mediaKey) locByMedia.set(mediaKey, dstLocId);
+              stats.locationsAdded++;
+            }
+            locMap.set(r.LocationId, dstLocId);
+          }
+        } finally {
+          insLocStmt.free();
+        }
+
+        // -------------------------------------------------------------------
+        // 2. UserMark & BlockRange（マーカー線）
+        // -------------------------------------------------------------------
+        const dstRanges = fetchBlockRangesByUserMark(dstDb);
+        const dstUmByGuid = new Map();
+        const dstUmByLocSig = new Map();
+
+        for (const r of queryAllObjects(dstDb, 'SELECT * FROM UserMark')) {
+          const rangeObj = dstRanges.get(r.UserMarkId) || { sig: '', items: [] };
+          const info = {
+            UserMarkId: r.UserMarkId,
+            ColorIndex: r.ColorIndex,
+            LocationId: r.LocationId,
+            StyleIndex: r.StyleIndex,
+            UserMarkGuid: r.UserMarkGuid,
+            Version: r.Version,
+            sig: rangeObj.sig
+          };
+          dstUmByGuid.set(r.UserMarkGuid, info);
+          if (rangeObj.sig) {
+            dstUmByLocSig.set(`${r.LocationId}@@${rangeObj.sig}`, info);
+          }
+        }
+
+        const umMap = new Map();
+        if (activeCats.has('marks')) {
+          const srcRanges = fetchBlockRangesByUserMark(srcDb);
+          const insUmStmt = dstDb.prepare(`
+            INSERT INTO UserMark (ColorIndex, LocationId, StyleIndex, UserMarkGuid, Version)
+            VALUES (?, ?, ?, ?, ?)
+          `);
+          const updUmStmt = dstDb.prepare(`
+            UPDATE UserMark SET ColorIndex = ?, LocationId = ?, StyleIndex = ?, Version = ?
+            WHERE UserMarkId = ?
+          `);
+          const delBrStmt = dstDb.prepare('DELETE FROM BlockRange WHERE UserMarkId = ?');
+          const insBrStmt = dstDb.prepare(`
+            INSERT INTO BlockRange (BlockType, Identifier, StartToken, EndToken, UserMarkId)
+            VALUES (?, ?, ?, ?, ?)
+          `);
+
+          try {
+            for (const r of queryAllObjects(srcDb, 'SELECT * FROM UserMark')) {
+              const dstLocId = locMap.get(r.LocationId);
+              const rangeObj = srcRanges.get(r.UserMarkId) || { sig: '', items: [] };
+              const existing = dstUmByGuid.get(r.UserMarkGuid);
+              let dstUmId;
+
+              if (existing) {
+                dstUmId = existing.UserMarkId;
+                const changed =
+                  existing.ColorIndex !== r.ColorIndex ||
+                  existing.StyleIndex !== r.StyleIndex ||
+                  existing.LocationId !== dstLocId ||
+                  existing.sig !== rangeObj.sig;
+
+                if (changed) {
+                  updUmStmt.run([r.ColorIndex, dstLocId, r.StyleIndex, r.Version, dstUmId]);
+                  delBrStmt.run([dstUmId]);
+                  for (const br of rangeObj.items) {
+                    insBrStmt.run([br.BlockType, br.Identifier, br.StartToken, br.EndToken, dstUmId]);
+                  }
+                  existing.ColorIndex = r.ColorIndex;
+                  existing.LocationId = dstLocId;
+                  existing.StyleIndex = r.StyleIndex;
+                  existing.sig = rangeObj.sig;
+                  stats.marksUpdated++;
+                }
+              } else if (rangeObj.sig && dstUmByLocSig.has(`${dstLocId}@@${rangeObj.sig}`)) {
+                const dup = dstUmByLocSig.get(`${dstLocId}@@${rangeObj.sig}`);
+                dstUmId = dup.UserMarkId;
+                if (dup.ColorIndex !== r.ColorIndex || dup.StyleIndex !== r.StyleIndex) {
+                  updUmStmt.run([r.ColorIndex, dstLocId, r.StyleIndex, r.Version, dstUmId]);
+                  dup.ColorIndex = r.ColorIndex;
+                  dup.StyleIndex = r.StyleIndex;
+                  stats.marksUpdated++;
+                }
+              } else {
+                insUmStmt.run([r.ColorIndex, dstLocId, r.StyleIndex, r.UserMarkGuid, r.Version]);
+                dstUmId = scalarInt(dstDb, 'SELECT last_insert_rowid()');
+                for (const br of rangeObj.items) {
+                  insBrStmt.run([br.BlockType, br.Identifier, br.StartToken, br.EndToken, dstUmId]);
+                }
+                const newInfo = {
+                  UserMarkId: dstUmId,
+                  ColorIndex: r.ColorIndex,
+                  LocationId: dstLocId,
+                  StyleIndex: r.StyleIndex,
+                  UserMarkGuid: r.UserMarkGuid,
+                  Version: r.Version,
+                  sig: rangeObj.sig
+                };
+                dstUmByGuid.set(r.UserMarkGuid, newInfo);
+                if (rangeObj.sig) {
+                  dstUmByLocSig.set(`${dstLocId}@@${rangeObj.sig}`, newInfo);
+                }
+                stats.marksAdded++;
+              }
+              umMap.set(r.UserMarkId, dstUmId);
+            }
+          } finally {
+            insUmStmt.free();
+            updUmStmt.free();
+            delBrStmt.free();
+            insBrStmt.free();
+          }
+        } else {
+          // 「メモだけマージ」等でマーカー線を取り込まない場合でも、ベース側に同一GUIDの線があれば紐づける
+          for (const r of queryAllObjects(srcDb, 'SELECT UserMarkId, UserMarkGuid FROM UserMark')) {
+            const existing = dstUmByGuid.get(r.UserMarkGuid);
+            if (existing) {
+              umMap.set(r.UserMarkId, existing.UserMarkId);
+            }
+          }
+        }
+
+        // -------------------------------------------------------------------
+        // 3. Note（メモ：Guid照合 ＋ LastModifiedのUTC比較）
+        // -------------------------------------------------------------------
+        const dstNotes = new Map();
+        for (const r of queryAllObjects(dstDb, 'SELECT NoteId, Guid, LastModified, UserMarkId, LocationId FROM Note')) {
+          dstNotes.set(r.Guid, {
+            NoteId: r.NoteId,
+            LastModified: r.LastModified,
+            UserMarkId: r.UserMarkId,
+            LocationId: r.LocationId
+          });
+        }
+
+        const noteMap = new Map();
+        if (activeCats.has('notes')) {
+          const insNoteStmt = dstDb.prepare(`
+            INSERT INTO Note (
+              Guid, UserMarkId, LocationId, Title, Content,
+              LastModified, Created, BlockType, BlockIdentifier
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `);
+          const updNoteStmt = dstDb.prepare(`
+            UPDATE Note
+            SET UserMarkId = ?, LocationId = ?, Title = ?, Content = ?,
+                LastModified = ?, BlockType = ?, BlockIdentifier = ?
+            WHERE NoteId = ?
+          `);
+
+          try {
+            for (const r of queryAllObjects(srcDb, 'SELECT * FROM Note')) {
+              const mappedUmId = r.UserMarkId !== null && r.UserMarkId !== undefined ? (umMap.get(r.UserMarkId) ?? null) : null;
+              const mappedLocId = r.LocationId !== null && r.LocationId !== undefined ? (locMap.get(r.LocationId) ?? null) : null;
+              const existing = dstNotes.get(r.Guid);
+
+              if (!existing) {
+                insNoteStmt.run([
+                  r.Guid,
+                  mappedUmId,
+                  mappedLocId,
+                  r.Title ?? null,
+                  r.Content ?? null,
+                  r.LastModified,
+                  r.Created,
+                  r.BlockType ?? 0,
+                  r.BlockIdentifier ?? null
+                ]);
+                const newNoteId = scalarInt(dstDb, 'SELECT last_insert_rowid()');
+                dstNotes.set(r.Guid, {
+                  NoteId: newNoteId,
+                  LastModified: r.LastModified,
+                  UserMarkId: mappedUmId,
+                  LocationId: mappedLocId
+                });
+                noteMap.set(r.NoteId, newNoteId);
+                stats.notesAdded++;
+              } else {
+                noteMap.set(r.NoteId, existing.NoteId);
+                if (parseIsoToUtcMs(r.LastModified) > parseIsoToUtcMs(existing.LastModified)) {
+                  // 線を取り込まないモードで既存メモを更新する際、ベース側の既存マーカー紐づけを壊さないよう保護
+                  let effectiveUmId = mappedUmId;
+                  if (effectiveUmId === null && !activeCats.has('marks') && existing.LocationId === mappedLocId) {
+                    effectiveUmId = existing.UserMarkId;
+                  }
+                  updNoteStmt.run([
+                    effectiveUmId,
+                    mappedLocId,
+                    r.Title ?? null,
+                    r.Content ?? null,
+                    r.LastModified,
+                    r.BlockType ?? 0,
+                    r.BlockIdentifier ?? null,
+                    existing.NoteId
+                  ]);
+                  existing.LastModified = r.LastModified;
+                  existing.UserMarkId = effectiveUmId;
+                  existing.LocationId = mappedLocId;
+                  stats.notesUpdated++;
+                }
+              }
+            }
+          } finally {
+            insNoteStmt.free();
+            updNoteStmt.free();
+          }
+        } else if (activeCats.has('tags')) {
+          for (const r of queryAllObjects(srcDb, 'SELECT NoteId, Guid FROM Note')) {
+            const existing = dstNotes.get(r.Guid);
+            if (existing) {
+              noteMap.set(r.NoteId, existing.NoteId);
+            }
+          }
+        }
+
+        // -------------------------------------------------------------------
+        // 4. Tag & TagMap（タグ・お気に入り）
+        // -------------------------------------------------------------------
+        if (activeCats.has('notes') || activeCats.has('tags')) {
+          const includeLocationTags = activeCats.has('tags');
+          const tagQuery = includeLocationTags
+            ? 'SELECT TagId, Type, Name FROM Tag'
+            : `SELECT DISTINCT t.TagId, t.Type, t.Name
+               FROM Tag t JOIN TagMap tm ON t.TagId = tm.TagId
+               WHERE tm.NoteId IS NOT NULL`;
+
+          const dstTags = new Map();
+          for (const r of queryAllObjects(dstDb, 'SELECT TagId, Type, Name FROM Tag')) {
+            dstTags.set(`${r.Type}@@${r.Name}`, r.TagId);
+          }
+
+          const tagMap = new Map();
+          const insTagStmt = dstDb.prepare('INSERT INTO Tag (Type, Name) VALUES (?, ?)');
+          try {
+            for (const r of queryAllObjects(srcDb, tagQuery)) {
+              const key = `${r.Type}@@${r.Name}`;
+              let dstTagId = dstTags.get(key);
+              if (dstTagId === undefined) {
+                insTagStmt.run([r.Type, r.Name]);
+                dstTagId = scalarInt(dstDb, 'SELECT last_insert_rowid()');
+                dstTags.set(key, dstTagId);
+                stats.tagsAdded++;
+              }
+              tagMap.set(r.TagId, dstTagId);
+            }
+          } finally {
+            insTagStmt.free();
+          }
+
+          const existingTagNotes = new Set();
+          for (const r of queryAllObjects(dstDb, 'SELECT TagId, NoteId FROM TagMap WHERE NoteId IS NOT NULL')) {
+            existingTagNotes.add(`${r.TagId}:${r.NoteId}`);
+          }
+          const existingTagLocs = new Set();
+          for (const r of queryAllObjects(dstDb, 'SELECT TagId, LocationId FROM TagMap WHERE LocationId IS NOT NULL')) {
+            existingTagLocs.add(`${r.TagId}:${r.LocationId}`);
+          }
+          const nextTagPos = new Map();
+          for (const r of queryAllObjects(dstDb, 'SELECT TagId, MAX(Position) AS maxPos FROM TagMap GROUP BY TagId')) {
+            nextTagPos.set(r.TagId, r.maxPos !== null && r.maxPos !== undefined ? Number(r.maxPos) + 1 : 0);
+          }
+
+          const insTmNoteStmt = dstDb.prepare('INSERT INTO TagMap (NoteId, TagId, Position) VALUES (?, ?, ?)');
+          const insTmLocStmt = dstDb.prepare('INSERT INTO TagMap (LocationId, TagId, Position) VALUES (?, ?, ?)');
+          try {
+            for (const r of queryAllObjects(srcDb, 'SELECT * FROM TagMap ORDER BY TagId, Position')) {
+              const dstTagId = tagMap.get(r.TagId);
+              if (dstTagId === undefined) continue;
+              const pos = nextTagPos.get(dstTagId) ?? 0;
+
+              if (r.NoteId !== null && r.NoteId !== undefined) {
+                const dstNoteId = noteMap.get(r.NoteId);
+                const nk = `${dstTagId}:${dstNoteId}`;
+                if (dstNoteId !== undefined && !existingTagNotes.has(nk)) {
+                  insTmNoteStmt.run([dstNoteId, dstTagId, pos]);
+                  existingTagNotes.add(nk);
+                  nextTagPos.set(dstTagId, pos + 1);
+                  stats.tagMapsAdded++;
+                }
+              } else if (includeLocationTags && r.LocationId !== null && r.LocationId !== undefined) {
+                const dstLocId = locMap.get(r.LocationId);
+                const lk = `${dstTagId}:${dstLocId}`;
+                if (dstLocId !== undefined && !existingTagLocs.has(lk)) {
+                  insTmLocStmt.run([dstLocId, dstTagId, pos]);
+                  existingTagLocs.add(lk);
+                  nextTagPos.set(dstTagId, pos + 1);
+                  stats.tagMapsAdded++;
+                }
+              }
+            }
+          } finally {
+            insTmNoteStmt.free();
+            insTmLocStmt.free();
+          }
+        }
+
+        // -------------------------------------------------------------------
+        // 5. InputField（ワークブック等の記入欄）
+        // -------------------------------------------------------------------
+        if (activeCats.has('inputs')) {
+          const dstInputs = new Map();
+          for (const r of queryAllObjects(dstDb, 'SELECT LocationId, TextTag, Value FROM InputField')) {
+            dstInputs.set(`${r.LocationId}@@${r.TextTag}`, r.Value ?? '');
+          }
+          const insInpStmt = dstDb.prepare('INSERT INTO InputField (LocationId, TextTag, Value) VALUES (?, ?, ?)');
+          const updInpStmt = dstDb.prepare('UPDATE InputField SET Value = ? WHERE LocationId = ? AND TextTag = ?');
+          try {
+            for (const r of queryAllObjects(srcDb, 'SELECT LocationId, TextTag, Value FROM InputField')) {
+              const dstLocId = locMap.get(r.LocationId);
+              const key = `${dstLocId}@@${r.TextTag}`;
+              const incomingVal = r.Value ?? '';
+              if (!dstInputs.has(key)) {
+                insInpStmt.run([dstLocId, r.TextTag, incomingVal]);
+                dstInputs.set(key, incomingVal);
+                stats.inputsUpserted++;
+              } else if (incomingVal !== '' && incomingVal !== dstInputs.get(key)) {
+                updInpStmt.run([incomingVal, dstLocId, r.TextTag]);
+                dstInputs.set(key, incomingVal);
+                stats.inputsUpserted++;
+              }
+            }
+          } finally {
+            insInpStmt.free();
+            updInpStmt.free();
+          }
+        }
+
+        // -------------------------------------------------------------------
+        // 6. Bookmark（しおり）
+        // -------------------------------------------------------------------
+        if (activeCats.has('bookmarks')) {
+          const dstBookmarks = new Map();
+          for (const r of queryAllObjects(dstDb, 'SELECT * FROM Bookmark')) {
+            dstBookmarks.set(`${r.PublicationLocationId}@@${r.Slot}`, r);
+          }
+          const insBmStmt = dstDb.prepare(`
+            INSERT INTO Bookmark (
+              LocationId, PublicationLocationId, Slot, Title, Snippet, BlockType, BlockIdentifier
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+          `);
+          const updBmStmt = dstDb.prepare(`
+            UPDATE Bookmark
+            SET LocationId = ?, Title = ?, Snippet = ?, BlockType = ?, BlockIdentifier = ?
+            WHERE BookmarkId = ?
+          `);
+          try {
+            for (const r of queryAllObjects(srcDb, 'SELECT * FROM Bookmark')) {
+              const dstLocId = locMap.get(r.LocationId);
+              const dstPubId = locMap.get(r.PublicationLocationId);
+              const key = `${dstPubId}@@${r.Slot}`;
+              const cur = dstBookmarks.get(key);
+              if (!cur) {
+                insBmStmt.run([
+                  dstLocId, dstPubId, r.Slot,
+                  r.Title ?? '', r.Snippet ?? null,
+                  r.BlockType ?? 0, r.BlockIdentifier ?? null
+                ]);
+                const newBmId = scalarInt(dstDb, 'SELECT last_insert_rowid()');
+                dstBookmarks.set(key, {
+                  BookmarkId: newBmId,
+                  LocationId: dstLocId,
+                  Title: r.Title ?? '',
+                  Snippet: r.Snippet ?? null,
+                  BlockType: r.BlockType ?? 0,
+                  BlockIdentifier: r.BlockIdentifier ?? null
+                });
+                stats.bookmarksUpserted++;
+              } else {
+                const changed =
+                  cur.LocationId !== dstLocId ||
+                  cur.Title !== (r.Title ?? '') ||
+                  cur.Snippet !== (r.Snippet ?? null) ||
+                  cur.BlockType !== (r.BlockType ?? 0) ||
+                  cur.BlockIdentifier !== (r.BlockIdentifier ?? null);
+                if (changed) {
+                  updBmStmt.run([
+                    dstLocId,
+                    r.Title ?? '',
+                    r.Snippet ?? null,
+                    r.BlockType ?? 0,
+                    r.BlockIdentifier ?? null,
+                    cur.BookmarkId
+                  ]);
+                  cur.LocationId = dstLocId;
+                  cur.Title = r.Title ?? '';
+                  cur.Snippet = r.Snippet ?? null;
+                  cur.BlockType = r.BlockType ?? 0;
+                  cur.BlockIdentifier = r.BlockIdentifier ?? null;
+                  stats.bookmarksUpserted++;
+                }
+              }
+            }
+          } finally {
+            insBmStmt.free();
+            updBmStmt.free();
+          }
+        }
+
+        dstDb.run('COMMIT');
+      } catch (err) {
+        try { dstDb.run('ROLLBACK'); } catch {}
+        throw err;
+      }
+
+      return stats;
+    }
+
+    // =========================================================================
+    // 複数ファイルの統合実行と .jwlibrary パッケージ生成
+    // =========================================================================
+    async function runMerge() {
+      if (isMerging) return;
+      if (uploadedItems.length < 2) {
+        showMessage('warning', 'マージを実行するには、2つ以上の <code class="font-mono">.jwlibrary</code> ファイルを追加してください。');
+        return;
+      }
+      const activeCats = getSelectedCategories();
+      if (activeCats.size === 0) {
+        showMessage('warning', 'マージする項目（メモ、マーカー線など）を少なくとも1つチェックしてください。');
+        return;
+      }
+
+      hideMessage();
+      isMerging = true;
+      document.getElementById('manualMergeBtn').disabled = true;
+      document.getElementById('resultSection').classList.add('hidden');
+      const progressSec = document.getElementById('progressSection');
+      const progressText = document.getElementById('progressText');
+      progressSec.classList.remove('hidden');
+
+      // UIスレッドにスピナーを描画させるため次フレームへ譲る
+      await new Promise(r => setTimeout(r, 40));
+
+      let baseDb = null;
+      try {
+        // 1. ベースZIPを展開
+        const baseItem = uploadedItems[0];
+        progressText.textContent = `ベースファイル（${baseItem.fileName}）を展開しています...`;
+        const baseZip = await JSZip.loadAsync(baseItem.rawBytes);
+        const baseManifest = JSON.parse(await baseZip.file('manifest.json').async('string'));
+        const baseDbBytes = patchSqliteWalHeader(await baseZip.file('userData.db').async('uint8array'));
+
+        // 新しい出力用ZIPを準備し、ベースの添付ファイル（サムネイル等）を引き継ぐ
+        const outZip = new JSZip();
+        const copiedMediaNames = new Set();
+        for (const [relPath, entry] of Object.entries(baseZip.files)) {
+          if (entry.dir) continue;
+          if (relPath === 'manifest.json' || relPath === 'userData.db' || relPath.startsWith('userData.db-')) continue;
+          const content = await entry.async('uint8array');
+          outZip.file(relPath, content);
+          copiedMediaNames.add(relPath);
+        }
+
+        baseDb = new SQL.Database(baseDbBytes);
+
+        const totalStats = {
+          locationsAdded: 0,
+          marksAdded: 0,
+          marksUpdated: 0,
+          notesAdded: 0,
+          notesUpdated: 0,
+          tagsAdded: 0,
+          tagMapsAdded: 0,
+          inputsUpserted: 0,
+          bookmarksUpserted: 0
+        };
+
+        // 2. 2番目以降のファイルを順番に統合
+        for (let i = 1; i < uploadedItems.length; i++) {
+          const incItem = uploadedItems[i];
+          progressText.textContent = `${i + 1} / ${uploadedItems.length} 個目のファイル（${incItem.fileName}）を統合中...`;
+          await new Promise(r => setTimeout(r, 20));
+
+          const incZip = await JSZip.loadAsync(incItem.rawBytes);
+
+          // 全統合モード時は追加ファイル側の独立メディアファイルも引き継ぐ
+          if (activeCats.size === 5) {
+            for (const [relPath, entry] of Object.entries(incZip.files)) {
+              if (entry.dir) continue;
+              if (
+                relPath === 'manifest.json' ||
+                relPath === 'userData.db' ||
+                relPath === 'default_thumbnail.png' ||
+                relPath.startsWith('userData.db-')
+              ) continue;
+              if (!copiedMediaNames.has(relPath)) {
+                outZip.file(relPath, await entry.async('uint8array'));
+                copiedMediaNames.add(relPath);
+              }
+            }
+          }
+
+          const incDbBytes = patchSqliteWalHeader(await incZip.file('userData.db').async('uint8array'));
+          const incDb = new SQL.Database(incDbBytes);
+          try {
+            const step = mergeSingleDatabase(baseDb, incDb, activeCats);
+            for (const k of Object.keys(totalStats)) {
+              totalStats[k] += step[k];
+            }
+          } finally {
+            incDb.close();
+          }
+        }
+
+        // 3. LastModified 更新・整合性チェック・バイナリ書き出し
+        progressText.textContent = '整合性チェックとSHA-256ハッシュの再計算を行っています...';
+        await new Promise(r => setTimeout(r, 20));
+
+        const nowUtcIso = formatUtcIsoNow();
+        baseDb.run('UPDATE LastModified SET LastModified = ?', [nowUtcIso]);
+
+        const fkCheck = baseDb.exec('PRAGMA foreign_key_check');
+        if (fkCheck && fkCheck.length > 0 && fkCheck[0].values.length > 0) {
+          throw new Error('統合後の外部キー整合性チェックで不整合が検出されたため処理を中止しました。');
+        }
+
+        const finalNotes = scalarInt(baseDb, 'SELECT COUNT(*) FROM Note');
+        const finalMarks = scalarInt(baseDb, 'SELECT COUNT(*) FROM UserMark');
+        const finalTags = scalarInt(baseDb, 'SELECT COUNT(*) FROM Tag');
+        const finalSchema = scalarInt(baseDb, 'PRAGMA user_version');
+
+        const exportedDbBytes = baseDb.export();
+        const newSha256 = await computeSha256Hex(exportedDbBytes);
+
+        // 4. manifest.json 更新
+        let desiredName = (document.getElementById('outputFileName').value || 'Merged_Latest.jwlibrary').trim();
+        if (!desiredName.toLowerCase().endsWith('.jwlibrary')) {
+          desiredName += '.jwlibrary';
+        }
+        mergedFileName = desiredName;
+
+        baseManifest.name = mergedFileName;
+        baseManifest.creationDate = formatLocalIsoWithOffset();
+        if (!baseManifest.userDataBackup) baseManifest.userDataBackup = {};
+        baseManifest.userDataBackup.lastModifiedDate = nowUtcIso;
+        baseManifest.userDataBackup.databaseName = 'userData.db';
+        baseManifest.userDataBackup.hash = newSha256;
+        baseManifest.userDataBackup.schemaVersion = finalSchema;
+
+        outZip.file('userData.db', exportedDbBytes);
+        outZip.file('manifest.json', JSON.stringify(baseManifest));
+
+        mergedBlob = await outZip.generateAsync({
+          type: 'blob',
+          compression: 'DEFLATE',
+          compressionOptions: { level: 6 }
+        });
+
+        // 5. 完了サマリー表示
+        displayMergeResults({
+          fileCount: uploadedItems.length,
+          activeCats,
+          finalNotes,
+          finalMarks,
+          finalTags,
+          finalSchema,
+          newSha256,
+          totalStats
+        });
+      } catch (err) {
+        console.error(err);
+        showMessage('error', `<strong>マージ中にエラーが発生しました：</strong><br>${escapeHtml(err.message || String(err))}`);
+      } finally {
+        if (baseDb) {
+          try { baseDb.close(); } catch {}
+        }
+        isMerging = false;
+        progressSec.classList.add('hidden');
+        document.getElementById('manualMergeBtn').disabled = uploadedItems.length < 2;
+      }
+    }
+
+    function displayMergeResults(info) {
+      const sec = document.getElementById('resultSection');
+      const st = info.totalStats;
+
+      document.getElementById('resultSubtitle').textContent =
+        `${info.fileCount} 個のバックアップファイルを安全に1つへ統合しました`;
+
+      const modeBadge = document.getElementById('resultModeBadge');
+      if (info.activeCats.size === 5) {
+        modeBadge.textContent = 'すべて統合モード';
+      } else if (info.activeCats.size === 1 && info.activeCats.has('notes')) {
+        modeBadge.textContent = 'メモだけマージ';
+      } else {
+        modeBadge.textContent = 'カスタム選択マージ';
+      }
+
+      document.getElementById('resTotalNotes').textContent = info.finalNotes.toLocaleString();
+      document.getElementById('resDiffNotes').textContent =
+        `＋新規 ${st.notesAdded.toLocaleString()} / 更新 ${st.notesUpdated.toLocaleString()}`;
+
+      document.getElementById('resTotalMarks').textContent = info.finalMarks.toLocaleString();
+      document.getElementById('resDiffMarks').textContent =
+        `＋新規 ${st.marksAdded.toLocaleString()} / 色等更新 ${st.marksUpdated.toLocaleString()}`;
+
+      document.getElementById('resTotalTags').textContent = info.finalTags.toLocaleString();
+      document.getElementById('resDiffTags').textContent =
+        `＋新規タグ ${st.tagsAdded.toLocaleString()} (紐づけ +${st.tagMapsAdded.toLocaleString()})`;
+
+      const otherTotal = st.inputsUpserted + st.bookmarksUpserted;
+      document.getElementById('resOtherUpserts').textContent = `＋${otherTotal.toLocaleString()} 件`;
+      document.getElementById('resSchemaInfo').textContent =
+        `記入欄 +${st.inputsUpserted} / しおり +${st.bookmarksUpserted}`;
+
+      document.getElementById('downloadBtnLabel').textContent =
+        `統合ファイル（${mergedFileName}）をダウンロード`;
+      document.getElementById('resHashLabel').textContent =
+        `SHA-256: ${info.newSha256}`;
+
+      sec.classList.remove('hidden');
+      sec.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    function downloadMergedFile() {
+      if (!mergedBlob) return;
+      const url = URL.createObjectURL(mergedBlob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = mergedFileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    }
+  </script>
+</body>
+</html>
